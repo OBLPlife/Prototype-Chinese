@@ -2,9 +2,10 @@
 import argparse,json,re
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
-EVIDENCE=ROOT.parents[1]/'exa-results/prototype-2009-2026-11-12/evidence'
+WORKSPACE = ROOT.parent.parent if ROOT.parts[-2:] == ('source', 'PrototypeZh') else ROOT
+EVIDENCE=WORKSPACE/'exa-results/prototype-2009-2026-11-12/evidence'
 FILES={'ui':'english_text_inventory.json','subtitles':'english_subtitles.json',
-       'audio':ROOT.parents[1]/'work/PrototypeZh/complete-scan-20261113/audio-subtitles.json'}
+       'audio':WORKSPACE/'work/PrototypeZh/complete-scan-20261113/audio-subtitles.json'}
 BUTTON_TERMS={
  'IN MILITARY DISGUISE':'军人伪装状态','TARGET ENEMY':'锁定敌人','IN CRITICAL MASS':'临界状态',
  'HOLDING ENEMY IN AIR':'在空中抓着敌人','LAUNCHED BY ENEMY ATTACK':'被敌人攻击击飞时','WHILE IN AIR':'在空中',
@@ -33,7 +34,7 @@ def button_translation(text):
     return out
 
 def load(kind):
-    source = ROOT.parents[1] / 'work/PrototypeZh/english-catalog' / Path(FILES[kind]).name
+    source = WORKSPACE / 'work/PrototypeZh/english-catalog' / Path(FILES[kind]).name
     if not source.is_file():
         source = EVIDENCE / FILES[kind]
     rows=json.loads(source.read_text('utf-8'));done={};provenance={}

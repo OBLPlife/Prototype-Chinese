@@ -4,6 +4,7 @@ from pathlib import Path
 from resources import *
 from full_resources import *
 import catalog
+import credits_font
 from font_cjk_quadratic import make_donor
 from render_text import render_text
 from font_charset import build_characters
@@ -14,9 +15,9 @@ from audio_dialogue import patch_audio_subtitles
 from lua_display import patch_display
 from setup import FONT_LOOKUP_SUPPORT,FONT_KERNING_SUPPORT,SUBTITLE_SUPPORT
 from subtitle_capture_support import CAPTURE_SUPPORT
-ROOT=Path(__file__).resolve().parents[1]
-WORKSPACE=ROOT.parents[1]
-VERSION='0.2.13-font-weights'
+ROOT=catalog.ROOT
+WORKSPACE=catalog.WORKSPACE
+VERSION='0.2.14'
 FONT_FILE_BUDGET=0x2000000  # 32 MiB per GBK font resource, routed as a paired system-heap buffer.
 def dump(p,v):p.write_text(json.dumps(v,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 
@@ -180,6 +181,11 @@ def main():
             gfx_audit.append(dict(asset=name,changes=labels))
     chars,character_set=build_characters(alltexts)
     font_audit,donor_audit,weights=build_fonts(a.work,a.game,chars,add)
+    credits_donor = credits_font.face((a.work/'classic-gfxfontlib.gfx').read_bytes(), 'PrototypeSubtitle')
+    for name in credits_font.MOVIES:
+        original = rcf_read(a.game/'art.rcf', name)
+        changed, added = credits_font.build(original, credits_donor, credits.decode('utf-8'))
+        add('art.rcf', name, original, changed, 'credits-font', added_codes=added)
     output=a.work/'package';output.mkdir(exist_ok=True);rcf=make_rcf(payloads);rcfpath=output/'PrototypeZh.rcf';rcfpath.write_bytes(rcf)
     for name,contents in payloads.items():assert rcf_read(rcfpath,name)==contents
     assert r'\art\hud\protolist.gfx' not in payloads,'Retired sample bridge must not ship'
@@ -195,9 +201,8 @@ def main():
     manifest['runtime_support']=build_native_support(a.work,output)
     dump(output/'manifest.json',manifest);dump(a.work/'bilingual-catalog.json',bilingual)
     dump(a.work/'gfx-label-audit.json',gfx_audit);(a.work/'credits.zh.txt').write_bytes(credits)
-    shutil.copy2(WORKSPACE/'vendor/NotoSansCJK-LICENSE.txt',output/'NotoSansCJK-LICENSE.txt')
-    shutil.copy2(WORKSPACE/'vendor/NotoSans-LICENSE.txt',output/'NotoSans-LICENSE.txt')
-    shutil.copy2(WORKSPACE/'vendor/NotoSansMath-LICENSE.txt',output/'NotoSansMath-LICENSE.txt')
+    for filename in ('NotoSansCJK-LICENSE.txt','NotoSans-LICENSE.txt','NotoSansMath-LICENSE.txt'):
+        shutil.copy2(ROOT/'licenses'/filename,output/filename)
     print(json.dumps({k:v for k,v in manifest.items() if k not in ['resources','font_audit']},ensure_ascii=False,indent=2))
     print('Built',rcfpath,len(rcf),'bytes',flush=True)
 if __name__=='__main__':main()

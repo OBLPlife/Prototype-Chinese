@@ -251,6 +251,20 @@ def font3(p):
     glyphs=[p[q+offsets[i]:q+offsets[i+1]] for i in range(count)]
     return dict(id=fid,flags=flags,name=name,prefix=p[:cpos],codes=codes,glyphs=glyphs,metrics=metrics,advances=advances,bounds=bounds,kern=kern)
 
+def pack_font3(font, codes, glyphs, advances, bounds):
+    prefix = bytearray(font['prefix'])
+    prefix[2] |= 8  # Wide offsets, including the final code table offset.
+    offset = 4 * (len(codes) + 1)
+    offsets = [offset]
+    for glyph in glyphs:
+        offset += len(glyph)
+        offsets.append(offset)
+    return b''.join((bytes(prefix), struct.pack('<H', len(codes)),
+                     struct.pack(f'<{len(offsets)}I', *offsets), b''.join(glyphs),
+                     struct.pack(f'<{len(codes)}H', *codes), font['metrics'],
+                     struct.pack(f'<{len(codes)}h', *advances), b''.join(bounds), font['kern']))
+
+
 def merge_font3(original,generated,allow_reindex=False,advance_reference=None):
     a,b=font3(original),font3(generated)
     if a['name']!=b['name'] or a['metrics']!=b['metrics']:raise ValueError('Font identity/metrics changed')
@@ -271,11 +285,7 @@ def merge_font3(original,generated,allow_reindex=False,advance_reference=None):
         else:
             source=b;i=generated_index[c];advance=widths['advances'][i]
         glyphs.append(source['glyphs'][i]);adv.append(advance);bounds.append(source['bounds'][i])
-    prefix=bytearray(a['prefix']);prefix[2]|=8 # 32-bit offsets; existing name/flags otherwise unchanged.
-    offset=(len(new_codes)+1)*4;offs=[]
-    for g in glyphs:offs.append(offset);offset+=len(g)
-    offs.append(offset)
-    payload=bytes(prefix)+struct.pack('<H',len(new_codes))+b''.join(p32(o) for o in offs)+b''.join(glyphs)+struct.pack('<'+'H'*len(new_codes),*new_codes)+a['metrics']+struct.pack('<'+'h'*len(new_codes),*adv)+b''.join(bounds)+a['kern']
+    payload=pack_font3(a,new_codes,glyphs,adv,bounds)
     check=font3(payload)
     count=len(a['codes'])
     for i,c in enumerate(a['codes']):

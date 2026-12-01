@@ -51,7 +51,8 @@ def disasm(rec):
     return out
 
 def main():
-    SCAN=Path(__file__).resolve().parents[3]/'work/PrototypeZh/complete-scan-20261113'
+    from catalog import WORKSPACE
+    SCAN=WORKSPACE/'work/PrototypeZh/complete-scan-20261113'
     natural=json.loads((SCAN/'native-lua-natural-strings.json').read_text('utf8'))
     wanted={r['text']:i for i,r in enumerate(natural)}
     entries=json.loads((SCAN/'embedded-lua.json').read_text('utf8'))

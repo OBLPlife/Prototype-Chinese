@@ -233,7 +233,7 @@ def apply_transaction(changes):
             else:atomic_write(path,original)
         raise
 
-def resource_differences(game,manifest,groups):
+def resource_differences(game,manifest,groups,advance=None):
     """Compare only translated entries, and the names in additional archive indices."""
     from collections import defaultdict
     game=Path(game)
@@ -249,11 +249,12 @@ def resource_differences(game,manifest,groups):
                 for row in rows:
                     entry=entries.get(name_hash(row['asset']))
                     if entry is None:
-                        yield name+' | '+row['asset']+'（缺少条目）'
-                        continue
-                    stream.seek(entry['offset'])
-                    if sha(stream.read(entry['size']))!=row['source_sha256']:
-                        yield name+' | '+row['asset']
+                        difference=name+' | '+row['asset']+'（缺少条目）'
+                    else:
+                        stream.seek(entry['offset'])
+                        difference=(name+' | '+row['asset']) if sha(stream.read(entry['size']))!=row['source_sha256'] else None
+                    if advance is not None:advance(1)
+                    if difference is not None:yield difference
         except (OSError,ValueError,struct.error,KeyError,IndexError) as error:
             yield name+'（无法核对该包中的汉化条目） '+str(error)
     # Added texture archives are compatible unless they replace the same resource.

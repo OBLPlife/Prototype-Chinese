@@ -6,10 +6,9 @@ advances. Original game icon codepoints are preserved by merge_fonts; text uses
 the established alias in render_text where necessary.
 """
 import hashlib,re,unicodedata
-from pathlib import Path
+from catalog import WORKSPACE
 
-ROOT=Path(__file__).resolve().parents[3]
-MAPPING=ROOT/'vendor/CP936.TXT'
+MAPPING=WORKSPACE/'vendor/CP936.TXT'
 MAPPING_SHA256='b86f601c575e9ab457380b6f7abef03c75499cc6075bdc8b4b27f3f2de74bf6a'
 MAPPING_URL='https://www.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/WINDOWS/CP936.TXT'
 

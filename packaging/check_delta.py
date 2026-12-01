@@ -1,6 +1,7 @@
 """Exercise the published EXE against disposable game resources without launching the game."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -94,7 +95,7 @@ def custom_overlay(game, rows):
     return make_rcf(changes), expected, unavailable, row['asset']
 
 
-def verify(exe, source, workspace, report, rebuilt=None):
+def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
     with ZipFile(exe) as archive:
         manifest = json.loads(archive.read('package/manifest.json'))
         assert all(not name.lower().endswith('.rcf') for name in archive.namelist())
@@ -112,11 +113,42 @@ def verify(exe, source, workspace, report, rebuilt=None):
         game.mkdir()
         packaged = game / exe.name
         shutil.copyfile(exe, packaged)
-        def run(*args, code=0, warn=False):
-            p = subprocess.run([str(packaged), '/quiet', *args], cwd=root,
-                               creationflags=subprocess.CREATE_NO_WINDOW, timeout=600)
+        if check_progress:
+            probe = root / 'ProgressProbe.exe'
+            compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+            subprocess.run([str(compiler), '/nologo', '/target:exe', '/platform:x64', '/codepage:65001', '/out:' + str(probe),
+                            '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll',
+                            str(HERE / 'tests/ProgressProbe.cs')], check=True)
+        def run(*args, code=0, warn=False, trace=None):
+            capture = check_progress and trace is not None
+            command = [str(probe), str(packaged)] if capture else [str(packaged), '/quiet']
+            p = subprocess.run([*command, *args], cwd=root, creationflags=subprocess.CREATE_NO_WINDOW, timeout=600,
+                               stdout=subprocess.PIPE if capture else None, encoding='utf-8')
             log = packaged.with_suffix('.log').read_text('utf-8-sig').splitlines()
             assert p.returncode == code and len(log) == 1 + int(warn) and (WARNING in log) == warn, (p.returncode, args, log)
+            if capture:
+                events = [(int(n), msg) for n, msg in (s.split('\t', 1) for s in p.stdout.splitlines())]
+                values = [n for n, _ in events]
+                assert values[0] == 0 and values == sorted(values) and values.count(100) == int(code == 0), events
+                if code == 0:
+                    assert events[-1] == (100, log[-1])
+                if trace in ('install', 'locked', 'repeat', 'cancel'):
+                    assert (25, f'正在核对本地资源  {len(rows):,} / {len(rows):,} 项') in events
+                generated = [(n, msg) for n, msg in events if msg.startswith('正在生成汉化资源')]
+                if trace in ('install', 'locked'):
+                    assert len(generated) > 20 and generated[-1] == (82, f'正在生成汉化资源  {len(rows):,} / {len(rows):,} 项')
+                    assert any(n == 90 and msg.startswith('正在校验生成的资源包') and 'MiB' in msg for n, msg in events)
+                    assert any(n == 96 and msg.startswith('正在备份原有文件') for n, msg in events)
+                    assert any(n >= 97 and msg.startswith('正在替换文件并注册汉化') for n, msg in events)
+                else:
+                    assert not generated
+                if trace == 'restore':
+                    assert any(n == 99 and msg.startswith('正在还原文件和资源注册') for n, msg in events)
+                if trace == 'locked':
+                    assert values[-1] == 98
+                if trace == 'cancel':
+                    assert values[-1] == 25
+                success('WinForms progress: ' + trace)
             return log[-1]
         assert '游戏目录' in run(code=1)
         success('wrong directory rejected with placement instructions')
@@ -143,7 +175,11 @@ def verify(exe, source, workspace, report, rebuilt=None):
         def absent(cement_bytes):
             assert not any(p.exists() for p in (rcf, dll, state)) and cement.read_bytes() == cement_bytes
         print('Copied the nine original archives; starting the published installer.', flush=True)
-        assert '已安装' in run()
+        if check_progress:
+            run('/lock-registration', code=1, trace='locked')
+            absent(english)
+            assert not (game / 'PrototypeZh/setup.pending').exists()
+        assert '已安装' in run(trace='install')
         assert_first()
         assert digest(rcf) == manifest['archive_sha256'] and digest(dll) == manifest['runtime_support']['sha256']
         by_key = {r['key']: r for r in rcf_index(rcf)}
@@ -157,7 +193,7 @@ def verify(exe, source, workspace, report, rebuilt=None):
         assert engine_hash == digest(game / engine)
         success(f'original engine and unrelated main EXE accepted; {len(rows)} per-resource hashes, full overlay and runtime match')
         stamp, record = rcf.stat().st_mtime_ns, state.read_bytes()
-        assert '已安装' in run() and state.read_bytes() == record and rcf.stat().st_mtime_ns == stamp
+        assert '已安装' in run(trace='repeat') and state.read_bytes() == record and rcf.stat().st_mtime_ns == stamp
         success('repeat install leaves the verified overlay and receipt untouched')
         hd_custom, expected, unavailable, partial = custom_overlay(game, rows)
         hd = game / 'TexturePack.rcf'
@@ -166,7 +202,7 @@ def verify(exe, source, workspace, report, rebuilt=None):
         registered_hd = add_archive(english, hd.name)
         copy_fixture_file(engine)
         modern_hash = digest(game / engine)
-        assert '已还原' in run('/restore')
+        assert '已还原' in run('/restore', trace='restore')
         absent(registered_hd)
         assert hd.is_file() and digest(game / engine) == modern_hash
         success('localization first, independent Modern engine and HD registration installed later survive restoration')
@@ -188,7 +224,7 @@ def verify(exe, source, workspace, report, rebuilt=None):
         hd.write_bytes(hd_custom)
         cement.write_bytes(add_archive(cement.read_bytes(), hd.name))
         external_cement, previous = cement.read_bytes(), state.read_bytes()
-        assert '取消' in run(code=2, warn=True)
+        assert '取消' in run(code=2, warn=True, trace='cancel')
         assert cement.read_bytes() == external_cement and state.read_bytes() == previous
         assert '2 项' in run('/accept-risk', warn=True)
         assert_first()
@@ -251,6 +287,7 @@ if __name__ == '__main__':
     for name in ('exe', 'source', 'workspace', 'report'):
         cli.add_argument(name, type=Path)
     cli.add_argument('--rebuilt', type=Path)
+    cli.add_argument('--progress', action='store_true', help='also exercise the WinForms progress handler and commit failure')
     args = cli.parse_args()
     verify(args.exe.resolve(), args.source.resolve(), args.workspace.resolve(), args.report.resolve(),
-           args.rebuilt.resolve() if args.rebuilt else None)
+           args.rebuilt.resolve() if args.rebuilt else None, args.progress)

@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
@@ -10,10 +11,11 @@ using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("虐杀原形 简体中文补丁")]
+[assembly: AssemblyTitle(Installer.Title)]
 [assembly: AssemblyDescription("安装和还原 Prototype 简体中文本地化")]
-[assembly: AssemblyVersion("0.2.13.0")]
-[assembly: AssemblyFileVersion("0.2.13.0")]
+[assembly: AssemblyVersion(Installer.Version + ".0")]
+[assembly: AssemblyFileVersion(Installer.Version + ".0")]
+[assembly: AssemblyInformationalVersion(Installer.Version)]
 
 internal sealed class Result
 {
@@ -24,11 +26,8 @@ internal sealed class Result
 
 internal static class Installer
 {
-#if DELTA_PACKAGE
-    internal const string Title = "虐杀原形 简体中文补丁 0.2.13 差分版";
-#else
-    internal const string Title = "虐杀原形 简体中文补丁 0.2.13";
-#endif
+    internal const string Version = "0.2.14";
+    internal const string Title = "虐杀原形汉化补丁v" + Version;
     internal const string Warning = "所需资源存在变化，可能无法达到预期效果，是否继续安装？";
     static readonly string Exe = Assembly.GetExecutingAssembly().Location;
     static readonly string Game = Path.GetDirectoryName(Exe);
@@ -51,11 +50,13 @@ internal static class Installer
         return false;
     }
 
-    static void UnpackTools(string destination)
+    static void UnpackTools(string destination, Action<int, string> status)
     {
         using (Stream data = Assembly.GetExecutingAssembly().GetManifestResourceStream("bootstrap.zip"))
         using (var zip = new ZipArchive(data, ZipArchiveMode.Read))
         {
+            int completed = 0, previous = 0;
+            status(0, "正在准备安装组件");
             foreach (ZipArchiveEntry entry in zip.Entries)
             {
                 if (entry.FullName != Path.GetFileName(entry.FullName))
@@ -64,13 +65,19 @@ internal static class Installer
                 using (Stream dst = new FileStream(Path.Combine(destination, entry.Name),
                                                    FileMode.CreateNew, FileAccess.Write))
                     src.CopyTo(dst);
+                int percent = 2 * ++completed / zip.Entries.Count;
+                if (percent != previous)
+                {
+                    status(percent, "正在准备安装组件");
+                    previous = percent;
+                }
             }
         }
     }
 
     static string ArgPath(string value) { return "\"" + value.Replace('\\', '/') + "\""; }
 
-    static Result Execute(bool restore, Func<bool> confirm, Action<string> status)
+    static Result Execute(bool restore, Func<bool> confirm, Action<int, string> status)
     {
         if (!File.Exists(Path.Combine(Game, "cementfiles.p3d")) &&
             !(File.Exists(Path.Combine(Game, "art.rcf")) && File.Exists(Path.Combine(Game, "scripts.rcf"))) &&
@@ -81,7 +88,7 @@ internal static class Installer
         Directory.CreateDirectory(temp);
         try
         {
-            UnpackTools(temp);
+            UnpackTools(temp, status);
             var start = new ProcessStartInfo
             {
                 FileName = Path.Combine(temp, "python.exe"),
@@ -105,7 +112,14 @@ internal static class Installer
                     int split = line.IndexOf('\t');
                     if (split < 0) continue;
                     string type = line.Substring(0, split), message = line.Substring(split + 1);
-                    if (type == "progress") status(message);
+                    if (type == "progress")
+                    {
+                        int tab = message.IndexOf('\t'), percent;
+                        if (tab > 0 && int.TryParse(message.Substring(0, tab), NumberStyles.None,
+                                                   CultureInfo.InvariantCulture, out percent)
+                                && percent >= 0 && percent < 100)
+                            status(percent, message.Substring(tab + 1));
+                    }
                     else if (type == "warning")
                     {
                         child.StandardInput.WriteLine(confirm() ? "yes" : "no");
@@ -116,7 +130,7 @@ internal static class Installer
                 child.WaitForExit();
                 string error = errors.GetAwaiter().GetResult().Trim();
                 if (result == null)
-                    result = error.Length == 0 ? "安装组件未能完成操作。" : error;
+                    return new Result(1, error.Length == 0 ? "安装组件未能完成操作。" : error);
                 return new Result(child.ExitCode, result);
             }
         }
@@ -128,7 +142,7 @@ internal static class Installer
         }
     }
 
-    internal static Result Run(bool restore, Func<bool> confirm, Action<string> status)
+    internal static Result Run(bool restore, Func<bool> confirm, Action<int, string> status)
     {
         Result result;
         bool warned = false;
@@ -159,6 +173,7 @@ internal static class Installer
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        if (result.Code == 0) status(100, result.Message);
         return result;
     }
 
@@ -187,8 +202,6 @@ internal static class Installer
 internal sealed class PatchWindow : Form
 {
     readonly Button install = new Button(), restore = new Button();
-    readonly Label status = new Label();
-    readonly BackgroundWorker worker = new BackgroundWorker();
 
     internal PatchWindow()
     {
@@ -196,36 +209,97 @@ internal sealed class PatchWindow : Form
         Font = new Font("Microsoft YaHei UI", 10F);
         AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(380, 105);
+        ClientSize = new Size(380, 84);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        install.Text = "安装"; install.Name = "InstallButton"; install.SetBounds(60, 15, 120, 40);
-        restore.Text = "还原"; restore.Name = "RestoreButton"; restore.SetBounds(200, 15, 120, 40);
-        status.SetBounds(8, 65, 364, 30);
-        status.TextAlign = ContentAlignment.MiddleCenter;
-        Controls.AddRange(new Control[] { install, restore, status });
-        worker.WorkerReportsProgress = true;
+        install.Text = "安装"; install.Name = "InstallButton"; install.SetBounds(60, 22, 120, 40);
+        restore.Text = "还原"; restore.Name = "RestoreButton"; restore.SetBounds(200, 22, 120, 40);
+        Controls.AddRange(new Control[] { install, restore });
         install.Click += delegate { Start(false); };
         restore.Click += delegate { Start(true); };
+    }
+
+    void Start(bool restoring)
+    {
+        Result result;
+        install.Enabled = restore.Enabled = false;
+        UseWaitCursor = true;
+        try
+        {
+            using (var dialog = new ProgressWindow(restoring))
+            {
+                dialog.ShowDialog(this);
+                result = dialog.Outcome;
+            }
+        }
+        finally
+        {
+            UseWaitCursor = false;
+            install.Enabled = restore.Enabled = true;
+        }
+        if (result != null)
+            MessageBox.Show(this, result.Message, Text, MessageBoxButtons.OK,
+                            result.Code == 0 || result.Code == 2 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+    }
+}
+
+internal sealed class ProgressWindow : Form
+{
+    readonly ProgressBar progress = new ProgressBar();
+    readonly Label percentage = new Label();
+    readonly BackgroundWorker worker = new BackgroundWorker();
+    internal Result Outcome { get; private set; }
+
+    internal ProgressWindow(bool restoring)
+    {
+        Text = Installer.Title;
+        Font = SystemFonts.MessageBoxFont;
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(380, 84);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        ControlBox = false;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.CenterParent;
+        progress.Name = "OperationProgress"; progress.AccessibleName = "操作进度";
+        progress.SetBounds(14, 29, 290, 26);
+        progress.Style = ProgressBarStyle.Continuous;
+        progress.TabStop = false;
+        percentage.Name = "ProgressPercent"; percentage.SetBounds(312, 29, 54, 26);
+        percentage.TextAlign = ContentAlignment.MiddleRight;
+        percentage.UseMnemonic = false;
+        Controls.AddRange(new Control[] { progress, percentage });
+        SetPercent(0);
+
+        worker.WorkerReportsProgress = true;
         worker.DoWork += delegate(object sender, DoWorkEventArgs e)
         {
-            e.Result = Installer.Run((bool)e.Argument,
+            e.Result = Installer.Run(restoring,
                 delegate { return (bool)Invoke(new Func<bool>(Ask)); },
-                delegate(string text) { worker.ReportProgress(0, text); });
+                delegate(int value, string message) { if (value < 100) worker.ReportProgress(value); });
         };
-        worker.ProgressChanged += delegate(object sender, ProgressChangedEventArgs e) { status.Text = (string)e.UserState; };
+        worker.ProgressChanged += delegate(object sender, ProgressChangedEventArgs e)
+        {
+            SetPercent(e.ProgressPercentage);
+        };
         worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
         {
-            install.Enabled = restore.Enabled = true;
-            Result r = e.Error == null ? (Result)e.Result : new Result(1, e.Error.Message);
-            status.Text = r.Code == 1 ? "" : r.Message;
-            if (r.Code != 2)
-                MessageBox.Show(this, r.Message, Installer.Title, MessageBoxButtons.OK,
-                                r.Code == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+            Outcome = e.Error == null ? (Result)e.Result : new Result(1, e.Error.Message);
+            if (Outcome.Code == 0)
+            {
+                SetPercent(100);
+                Refresh();
+            }
+            Close();
         };
-        FormClosing += delegate(object sender, FormClosingEventArgs e) { if (worker.IsBusy) e.Cancel = true; };
+        Shown += delegate { worker.RunWorkerAsync(); };
+        FormClosing += delegate(object sender, FormClosingEventArgs e)
+        {
+            if (Outcome == null && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        };
+        Disposed += delegate { worker.Dispose(); };
     }
 
     bool Ask()
@@ -234,10 +308,9 @@ internal sealed class PatchWindow : Form
                                MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 
-    void Start(bool reverting)
+    void SetPercent(int percent)
     {
-        install.Enabled = restore.Enabled = false;
-        status.Text = "正在准备…";
-        worker.RunWorkerAsync(reverting);
+        progress.Value = percent;
+        percentage.Text = percent.ToString(CultureInfo.CurrentCulture) + "%";
     }
 }

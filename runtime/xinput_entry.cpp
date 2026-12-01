@@ -58,7 +58,7 @@ static void WriteSupportLog(DWORD error) {
     HANDLE file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
     if (file==INVALID_HANDLE_VALUE) return;
     char line[1536];
-    int length=sprintf_s(line,"PrototypeZh native text support 0.2.10-capture-r2\r\n"
+    int length=sprintf_s(line,"PrototypeZh native text support 0.2.14\r\n"
         "pid=%lu heap_status=%lu (1=applied) ctor_rva=009615c0 heap_id_rva=009615d7 old=114 new=0\r\n"
         "font_buffer_status=%lu (1=applied) alloc_call=0095c6d4 free_call=0095c799 old=1 new=0\r\n"
         "compact_lookup_status=%lu (1=applied) vtable_slot=00e8fc40 original=009ad260\r\n"

@@ -15,7 +15,8 @@ PROJECT = HERE.parent
 PYTHON_SHA = '76f238f606250c87c6beac75dccd35ee99070a13490555936abb6cb64ecce3d0'
 EXE = 'Prototype_ZH_CN_Setup.exe'
 CORE = ('setup.py', 'resources.py', 'subtitle_support.py', 'subtitle_capture_support.py')
-DELTA_TOOLS = ('full_resources.py', 'inventory_all.py', 'audio_dialogue.py', 'lua_display.py', 'audit_lua_context.py')
+DELTA_TOOLS = ('full_resources.py', 'inventory_all.py', 'audio_dialogue.py', 'lua_display.py', 'audit_lua_context.py',
+               'credits_font.py')
 
 
 def digest(path):
@@ -76,6 +77,7 @@ def make_installer(payload, embed, output):
             for name in CORE + (DELTA_TOOLS if delta else ()):
                 z.write(PROJECT / 'tools' / name, name)
             z.write(HERE / 'release_install.py', 'release_install.py')
+            z.write(HERE / 'install_progress.py', 'install_progress.py')
             z.write(HERE / 'registration.p3d', 'registration.p3d')
             if delta:
                 z.write(HERE / 'delta_resources.py', 'delta_resources.py')
@@ -117,8 +119,8 @@ def source_and_sums(output, version, contents_zip, bilingual=None):
             for name in exe.namelist():
                 if name.startswith('licenses/'):
                     z.writestr('PrototypeZh/' + name, exe.read(name))
-        z.write(PROJECT / 'README.md', 'PrototypeZh/README.md')
-    files = (output / EXE, source_zip, contents_zip)
+        z.write(output / 'full-installer-guide.txt', 'PrototypeZh/full-installer-guide.txt')
+    files = (output / EXE, source_zip, contents_zip, output / 'full-installer-guide.txt')
     (output / 'SHA256SUMS.txt').write_text(''.join(digest(path) + '  ' + path.name + '\n' for path in files),
                                           encoding='utf-8')
 
@@ -145,4 +147,5 @@ if __name__ == '__main__':
     else:
         from export_contents import export_contents
         contents = export_contents(a.output / EXE, a.output / ('Prototype-Chinese-v' + a.version + '-contents.zip'))
+        shutil.copyfile(HERE / 'full-installer-guide.txt', a.output / 'full-installer-guide.txt')
         source_and_sums(a.output, a.version, contents, a.bilingual)

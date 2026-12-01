@@ -9,9 +9,10 @@ from pathlib import Path
 import struct
 
 from audio_dialogue import read_audio_subtitles
+from catalog import WORKSPACE
 from resources import rcf_index, rcf_read, sha, u32, unpack_rz
 
-DEFAULT_OUTPUT = Path(__file__).resolve().parents[3] / 'work/PrototypeZh/english-catalog'
+DEFAULT_OUTPUT = WORKSPACE / 'work/PrototypeZh/english-catalog'
 SUBTITLE_ARCHIVES = ('00woi.rcf', '01woi.rcf', '02woi.rcf', '03woi.rcf', 'movies.rcf', 'art.rcf')
 
 

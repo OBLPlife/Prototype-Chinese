@@ -11,9 +11,11 @@ import struct
 import zlib
 
 import setup
+import credits_font
 from audio_dialogue import patch_audio_subtitles, read_audio_subtitles
 from full_resources import credits_translate, patch_rows
 from inventory_all import holders
+from install_progress import as_progress, stream_digest
 from lua_display import patch_display
 from resources import name_hash, rcf_index, repack_rz, sha, swf_tags, unpack_rz, write_rcf
 
@@ -30,10 +32,11 @@ def file_identity(path):
 
 class LocalSources:
     """Index only relevant archives. The first registration for a resource has priority."""
-    def __init__(self, game, rows, groups):
+    def __init__(self, game, rows, groups, progress=None):
         self.game = game
         self.rows = rows
         self.groups = groups
+        self.progress = as_progress(progress)
         self.handles = ExitStack()
         self.files = {}
         self.locations = {}
@@ -63,9 +66,9 @@ class LocalSources:
             if name not in order:
                 self.changed = True
                 order[name] = name
-        for key, name in order.items():
-            if key == setup.OWN.lower() or (key in setup.BASE and key not in canonical):
-                continue
+        archives = [(key, name) for key, name in order.items()
+                    if key != setup.OWN.lower() and (key in canonical or key not in setup.BASE)]
+        for key, name in self.progress.items(archives, 6, 8, '正在读取资源目录', '个资源包'):
             path = (self.game / name).resolve()
             if not path.is_relative_to(self.game.resolve()):
                 self.changed = True
@@ -86,7 +89,7 @@ class LocalSources:
                     self.changed = True
                 self.locations.setdefault(asset, (stream, entry['offset'], entry['size']))
         fingerprint = hashlib.sha256()
-        for row in self.rows:
+        for row in self.progress.items(self.rows, 8, 25, '正在核对本地资源', '项'):
             data = self.read(row)
             digest = None if data is None else sha(data)
             self.hashes[row['asset']] = digest
@@ -280,6 +283,8 @@ def localize(data, row, number, fonts, ui, labels, baseline):
         new, complete = text_resource(raw, row, labels, baseline)
     elif kind == 'font':
         new = patch_font(raw, fonts[number])
+    elif kind == 'credits-font':
+        new = credits_font.localize(raw, ui[row['asset']])
     elif kind in ('initial-ui-labels', 'save-ui-labels'):
         new = patch_ui(raw, ui[row['asset']], baseline)
     elif kind == 'lua-display':
@@ -296,12 +301,14 @@ def localize(data, row, number, fonts, ui, labels, baseline):
 
 
 def generate(path, inputs, source, manifest, progress):
+    progress = as_progress(progress)
+    progress.status(25, '正在准备中文字体和界面')
     fonts, ui = load_recipes(source, manifest)
     labels = {**manifest['modern_labels'], **manifest['native_display_labels']}
     rows = manifest['resources']
     omitted, partial = [], []
     def assets():
-        for number, row in enumerate(rows):
+        for number, row in enumerate(progress.items(rows, 25, 82, '正在生成汉化资源', '项')):
             name = row['asset']
             data = inputs.read(row)
             digest = None if data is None else sha(data)
@@ -324,16 +331,15 @@ def generate(path, inputs, source, manifest, progress):
                 raise ValueError('本地生成的汉化资源与发行清单不符。' + name)
             if not complete:
                 partial.append(name)
-            if number % 2000 == 0:
-                progress('正在生成汉化资源… %d / %d' % (number+1, len(rows)))
             yield name, result
     with path.open('x+b') as out:
         write_rcf(out, (r['asset'] for r in rows), assets())
     if len(omitted) == len(rows):
         raise ValueError('游戏目录中没有可生成汉化的资源。')
     inputs.check_files()
+    advance = progress.phase(82, 90, '正在校验生成的资源包', path.stat().st_size, 'bytes')
     with path.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        digest = stream_digest(stream, advance)
     if inputs.baseline and digest != manifest['archive_sha256']:
         raise ValueError('生成的完整汉化包校验失败。')
     return digest, dict(generated=len(rows)-len(omitted), omitted=omitted, partial=partial)

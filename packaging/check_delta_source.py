@@ -42,7 +42,10 @@ def without_link_timestamps(data):
 def verify_bootstrap_sources(project, actual):
     for name in CORE + DELTA_TOOLS:
         assert (project / 'tools' / name).read_bytes() == actual['bootstrap/' + name], name
-    for name in ('release_install.py', 'delta_resources.py'):
+    packaging_files = ['release_install.py', 'delta_resources.py']
+    if 'bootstrap/install_progress.py' in actual:
+        packaging_files.append('install_progress.py')
+    for name in packaging_files:
         assert (project / 'packaging' / name).read_bytes() == actual['bootstrap/' + name], name
 
 
@@ -62,8 +65,8 @@ def check(source_zip, exe, workspace, game=None, native=False):
             if archive.testzip() is not None:
                 raise ValueError('Source ZIP integrity check failed')
             archive.extractall(root)
-        project = root / 'source/PrototypeZh'
-        if project.is_dir():
+        project = root if (root / 'tools/setup.py').is_file() else root / 'source/PrototypeZh'
+        if (project / 'tools/setup.py').is_file():
             for file in root.rglob('*'):
                 if file.is_file():
                     data = file.read_bytes()

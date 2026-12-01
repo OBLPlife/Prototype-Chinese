@@ -17,12 +17,13 @@ PROJECT = HERE.parent
 sys.path[:0] = [str(HERE), str(PROJECT / 'tools')]
 from build_release import EXE, PYTHON_SHA, digest, make_installer, portable_metadata
 import delta_resources as delta
+import credits_font
 from export_contents import managed_zip
 from resources import rcf_read, sha, swf_tags, unpack_rz
 
 CONTENTS = 'installer-contents'
 DEPENDENCY = 'build-dependencies/python-3.13.12-embed-amd64.zip'
-SOURCE_ZIP = 'Prototype-Chinese-v0.2.13-delta-source.zip'
+SOURCE_ZIP = 'Prototype-Chinese-v0.2.14-delta-source.zip'
 LICENSES = ('NotoSansCJK-LICENSE.txt', 'NotoSans-LICENSE.txt', 'NotoSansMath-LICENSE.txt')
 PAYLOAD = ('package/manifest.json', 'package/' + delta.FONTS, 'package/' + delta.UI,
            'package/XInput1_3.dll', *('licenses/' + name for name in LICENSES))
@@ -128,7 +129,7 @@ def prepare(game, package, output):
         raise ValueError('Reference package differs from its manifest')
     ui, fonts = {}, []
     for number, row in enumerate(manifest['resources']):
-        if row['kind'] not in ('font', 'save-ui-labels', 'initial-ui-labels'):
+        if row['kind'] not in ('font', 'save-ui-labels', 'initial-ui-labels', 'credits-font'):
             continue
         name = row['asset']
         old = rcf_read(game / row['archive'], name)
@@ -138,6 +139,11 @@ def prepare(game, package, output):
         if row['kind'] == 'font':
             changes = font_records(unpack_rz(old), unpack_rz(new))
             fonts.extend((face.encode('ascii'), number, tag) for face, tag in changes.items())
+        elif row['kind'] == 'credits-font':
+            recipe = credits_font.glyph_recipe(credits_font.face(new), row['added_codes'])
+            if credits_font.localize(old, recipe) != new:
+                raise ValueError('Credits glyph recipe failed reference round trip: ' + name)
+            ui[name] = recipe
         else:
             ui[name] = ui_recipe(unpack_rz(old), unpack_rz(new))
     blob = bytearray()
@@ -178,12 +184,11 @@ def inspect(exe):
 
 
 def source_archive(output):
-    """Distribute authored source and translation tables; local builds regenerate all game data."""
+    """Package project source, translation data and licenses for the public repository."""
     suffixes = {'.as', '.cpp', '.cs', '.def', '.h', '.java', '.js', '.json',
-                '.manifest', '.md', '.ps1', '.py', '.txt'}
-    entries = {'README.md': PROJECT / 'README.md',
-               '.gitignore': HERE / 'repository.gitignore',
-               '.gitattributes': HERE / 'repository.gitattributes'}
+                '.manifest', '.ps1', '.py'}
+    git_files = {'.gitignore': HERE / 'repository.gitignore', '.gitattributes': HERE / 'repository.gitattributes'}
+    entries = dict(git_files)
     for folder in ('catalog', 'licenses', 'runtime', 'src', 'tools', 'packaging'):
         for file in (PROJECT / folder).rglob('*'):
             relative = file.relative_to(PROJECT)
@@ -191,11 +196,11 @@ def source_archive(output):
                 continue
             if relative.as_posix() == 'catalog/bilingual-catalog.json':
                 continue
-            if file.suffix.lower() in suffixes or file in (HERE / 'repository.gitignore', HERE / 'repository.gitattributes'):
-                entries['source/PrototypeZh/' + relative.as_posix()] = file
-    for file in [*PROJECT.glob('PrototypeZh-*.ps1'), *(PROJECT / name for name in (
-            'README.txt', 'KNOWN_ISSUES.txt', 'translations.sample.json'))]:
-        entries['source/PrototypeZh/' + file.name] = file
+            is_license = folder == 'licenses' and file.suffix.lower() == '.txt'
+            if file.suffix.lower() in suffixes or is_license or file in git_files.values():
+                entries[relative.as_posix()] = file
+    for file in [*PROJECT.glob('PrototypeZh-*.ps1'), PROJECT / 'translations.sample.json']:
+        entries[file.name] = file
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         target = Path(temp) / 'source.zip'
@@ -223,16 +228,21 @@ def finish(output, embed=None, bilingual=None):
         raise ValueError('Unexpected embedded Python build dependency')
     if bilingual is not None and not bilingual.is_file():
         raise FileNotFoundError(bilingual)
-    docs = PROJECT / 'README.md'
+    docs = HERE / 'README.md'
     source_archive(output / SOURCE_ZIP)
-    shutil.copyfile(docs, output / docs.name)
-    names = [EXE, SOURCE_ZIP, docs.name]
+    names = [EXE, SOURCE_ZIP]
+    if docs.is_file():
+        shutil.copyfile(docs, output / docs.name)
+        names.append(docs.name)
+    preview = output / 'Installer-Preview.png'
+    if preview.is_file():
+        names.append(preview.name)
     (output / 'SHA256SUMS.txt').write_text(''.join(digest(output / name) + '  ' + name + '\n' for name in names),
                                           encoding='utf-8')
 
 
 def source_layout(root):
-    # The earlier 0.2.13 source ZIP used localized directory names.
+    # Older full-content ZIPs used localized directory names.
     if not (root / CONTENTS).exists() and (root / 'EXE内容').is_dir():
         return root / 'EXE内容', root / '构建依赖' / Path(DEPENDENCY).name
     return root / CONTENTS, root / DEPENDENCY

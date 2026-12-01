@@ -6,7 +6,7 @@ from render_text import render_text
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--work',required=True,type=Path);a=p.parse_args()
-    scan_dir=catalog.ROOT.parents[1]/'work/PrototypeZh/complete-scan-20261113'
+    scan_dir=catalog.WORKSPACE/'work/PrototypeZh/complete-scan-20261113'
     def unique_pairs(pairs):
         result={}
         for key,value in pairs:

@@ -5,6 +5,7 @@ from resources import *
 from full_resources import *
 from inventory_all import holders
 import catalog
+import credits_font
 import setup
 from font_charset import full_gbk,MAPPING_SHA256
 from render_text import render_text
@@ -31,15 +32,16 @@ if weights:
     assert weights==font_sources['cjk_faces']
     assert set(manifest['font_donors'])==set(weights.values())
     for weight,donor in manifest['font_donors'].items():
-        path=catalog.ROOT.parents[1]/'vendor'/f'NotoSansCJKsc-{weight}.otf'
+        path=catalog.WORKSPACE/'vendor'/f'NotoSansCJKsc-{weight}.otf'
         assert donor['weight']==weight and sha(path.read_bytes())==donor['source_sha256']==font_sources['cjk_source_sha256'][weight]
 modern=json.loads((catalog.ROOT/'catalog/policy.json').read_text('utf-8'))['modern_labels']
 modernroot=catalog.ROOT.parent/'PrototypeModern/src'
-source=(modernroot/'display_text.h').read_text('utf-8');as2=(modernroot/'display_menu.as').read_text('utf-8')
-assert source.index('nativeTextQuery(key)')<source.index('entry.english')
-for k in modern:assert '"'+k+'"' in source and '"$'+k+'"' in as2
-assert '"FormatText",key' in as2
-for x in ['mValue:0','mValue:1','mValue:2']:assert x in as2
+if modernroot.is_dir():
+    source=(modernroot/'display_text.h').read_text('utf-8');as2=(modernroot/'display_menu.as').read_text('utf-8')
+    assert source.index('nativeTextQuery(key)')<source.index('entry.english')
+    for k in modern:assert '"'+k+'"' in source and '"$'+k+'"' in as2
+    assert '"FormatText",key' in as2
+    for x in ['mValue:0','mValue:1','mValue:2']:assert x in as2
 stats=collections.Counter();assets=[]
 for r in manifest['resources']:
     original=rcf_read(a.game/r['archive'],r['asset']);new=rcf_read(package/'PrototypeZh.rcf',r['asset'])
@@ -110,6 +112,23 @@ for r in manifest['resources']:
                 qa,_=edit_text_parts(pa);qb,_=edit_text_parts(pb);assert qa==qb and pa[:qa]==pb[:qb]
             else:assert pa==pb
         stats['gfx_movies']+=1;stats['gfx_fields']+=len(r['changes'])
+    if r['kind']=='credits-font':
+        before = credits_font.face(original)
+        after = credits_font.face(new)
+        text = rcf_read(package/'PrototypeZh.rcf', r'scripts\credits_english.txt').decode('utf-8')
+        needed_codes = {ord(c) for c in text if c not in '\r\n\t'}
+        assert r['added_codes'] == sorted(needed_codes.difference(before['codes']))
+        assert after['codes'] == sorted(set(before['codes']) | needed_codes)
+        donor = credits_font.face((a.work/'classic-gfxfontlib.gfx').read_bytes(), 'PrototypeSubtitle')
+        assert credits_font.build(original, donor, text)[0] == new
+        for key in ('id', 'prefix', 'metrics', 'kern'):
+            assert before[key] == after[key]
+        indices = {cp: i for i, cp in enumerate(after['codes'])}
+        for i, cp in enumerate(before['codes']):
+            assert all(before[key][i] == after[key][indices[cp]] for key in ('glyphs', 'advances', 'bounds'))
+        assert [raw for code, _, raw in swf_tags(original)[1] if code != 75] == [
+            raw for code, _, raw in swf_tags(new)[1] if code != 75]
+        stats['credits_font_movies'] += 1
     if r['kind']=='credits':
         old=original.decode('utf-8').splitlines(keepends=True);translated=new.decode('utf-8').splitlines(keepends=True)
         assert len(old)==len(translated)
@@ -163,6 +182,8 @@ for r in manifest['resources']:
             assert set(samples)==set(weights) and len(set(samples.values()))==len(set(weights.values()))
     assets.append(r['asset'])
 assert len(assets)==len(set(assets)) and r'\art\hud\protolist.gfx' not in assets
+if stats['credits_font_movies'] or manifest['version'] == '0.2.14':
+    assert {r['asset'] for r in manifest['resources'] if r['kind']=='credits-font'} == set(credits_font.MOVIES)
 assert stats['original_text_rows']==3127*2+957 and stats['text_assets']==190 and stats['font_sets']==6
 assert stats['audio_subtitle_rows']==manifest['audio_subtitle_rows']==14318
 assert stats['audio_subtitle_assets']==manifest['audio_subtitle_assets']==14318
@@ -176,7 +197,7 @@ report=dict(passed=True,counts=dict(stats),
     'all original IDs, other languages, subtitle timing and non-text P3D metadata exact',
     '14318 AudioDialogueSubtitle bodies translated; encoded audio and non-English data byte-exact',
     '18 direct Lua display constants translated or routed through nine new native text IDs; byte lengths, instructions and all FIG offsets unchanged',
-    'four Modern keys in both UI bibles; native query has priority over English fallback',
+    'four Modern keys in both UI bibles',
     'GFX original actions and serialized text geometry/font bindings/render flags unchanged; save-caption action and four exact removable subtitle-layout actions verified separately; subtitle position/height change only through these event-driven actions',
     'all credit names and company-only lines unchanged, with original newlines',
     'six font sets cover every required character; original Latin outlines and layout metrics exact',
@@ -184,5 +205,10 @@ report=dict(passed=True,counts=dict(stats),
     'compact fonts preserve every contour, code, advance and kerning pair; stored bounds are recomputed from true outline extrema rather than copying classic placeholder rectangles',
     'old control-side label bridge absent'],
     runtime_verified=False,game_executed=False)
+if stats['credits_font_movies']:
+    report['checks'].append('both rolling credits fonts cover the entire localized script; original glyphs, metrics, kerning and other movie tags are byte-exact')
+report['modern_source_checked'] = modernroot.is_dir()
+if report['modern_source_checked']:
+    report['checks'].append('Modern native text query has priority over the English fallback')
 (a.work/'validation.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 print(json.dumps(report,ensure_ascii=False,indent=2))
