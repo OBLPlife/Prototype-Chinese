@@ -5,7 +5,7 @@
     "source_sha256": "0841d2847d52f2a3b9002840955494d4296715a62952a407a4c10b75152f7067",
     "lua_offset": 269760,
     "source": "NEED MISSION FAILURE REASON",
-    "zh": "未提供任务失败原因",
+    "zh": "请填写任务失败原因",
     "evidence": "lua-use-context.json index 373"
   },
   {
@@ -14,7 +14,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 175104,
     "source": "Mission Objective Failure",
-    "zh": "任务目标未能达成!",
+    "zh": "未能达成任务目标!",
     "evidence": "lua-use-context.json index 368"
   },
   {
@@ -23,7 +23,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 175104,
     "source": "Mission Needs Proper Failure Hint",
-    "zh": "未提供任务失败提示信息",
+    "zh": "请填写正确的失败提示语",
     "evidence": "lua-use-context.json index 367"
   },
   {
@@ -32,7 +32,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 176144,
     "source": "MISSION COMPLETE",
-    "zh": "任务已完成!",
+    "zh": "已完成任务!",
     "evidence": "lua-use-context.json index 352"
   },
   {
@@ -41,7 +41,7 @@
     "source_sha256": "1a759f0fdb765ddbe8d01f85c6469486033f85cf6327c9cb7e608f97984e7288",
     "lua_offset": 3103652,
     "source": "CIVILIAN CASUALTIES: %d\nINFECTED CASUALTIES: %d\nMILITARY CASUALTIES: %d. EXPENSE: %d",
-    "zh": "平民伤亡数： %d\n感染者伤亡数： %d\n军人伤亡数：%d；总损失：%d",
+    "zh": "平民伤亡： %d\n感染者伤亡： %d\n军方伤亡： %d 军费开支共计： %d",
     "evidence": "lua-use-context.json index 164"
   },
   {
@@ -61,7 +61,7 @@
     "source_sha256": "0841d2847d52f2a3b9002840955494d4296715a62952a407a4c10b75152f7067",
     "lua_offset": 260140,
     "source": "MainMission tried to start when one already running",
-    "zh": "已有主线任务正在进行，无法重复开始。",
+    "zh": "已有主线任务在进行，无法启动另一项主线任务",
     "evidence": "lua-use-context.json / lua-display-call-candidates.json",
     "key": "ZH_MISSION_ALREADY_ACTIVE_________________________",
     "replacement": "$ZH_MISSION_ALREADY_ACTIVE_________________________"
@@ -83,7 +83,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 109528,
     "source": "Interior Complete EP Award: ",
-    "zh": "室内战斗的 EP 奖励：",
+    "zh": "室内任务奖励进化点:",
     "evidence": "lua-use-context.json / lua-display-call-candidates.json"
   },
   {
@@ -92,7 +92,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 112424,
     "source": "Debug interior defeated message",
-    "zh": "调试：室内战斗胜利提示",
+    "zh": "调试提示：室内敌人已被击败",
     "evidence": "lua-use-context.json / lua-display-call-candidates.json",
     "key": "ZH_DEBUG_INTERIOR_DEFEATED____",
     "replacement": "$ZH_DEBUG_INTERIOR_DEFEATED____"
@@ -125,7 +125,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 170208,
     "source": "MainMission tried to start when one already running",
-    "zh": "已有主线任务正在进行，无法重复开始。",
+    "zh": "已有主线任务在进行，无法启动另一项主线任务",
     "evidence": "lua-use-context.json / lua-display-call-candidates.json",
     "key": "ZH_MISSION_ALREADY_ACTIVE_________________________",
     "replacement": "$ZH_MISSION_ALREADY_ACTIVE_________________________"
@@ -136,7 +136,7 @@
     "source_sha256": "1a759f0fdb765ddbe8d01f85c6469486033f85cf6327c9cb7e608f97984e7288",
     "lua_offset": 3080924,
     "source": "[MISSION/ERROR] Invalid String sent to SetReminder",
-    "zh": "任务错误：提醒文字无效",
+    "zh": "[任务错误] 传给 SetReminder 的字符串无效",
     "evidence": "lua-use-context.json / lua-display-call-candidates.json",
     "key": "ZH_INVALID_REMINDER_TEXT_________________________",
     "replacement": "$ZH_INVALID_REMINDER_TEXT_________________________"
@@ -158,7 +158,7 @@
     "source_sha256": "ea037be940274137015e8464dfb3142cebdeadd74c04b29c14d4be24bda56a95",
     "lua_offset": 114028,
     "source": "Upgrade: APC",
-    "zh": "升级：装甲输送车",
+    "zh": "升级：装甲运兵车",
     "evidence": "lua-use-context.json / lua-display-call-candidates.json",
     "key": "ZH_UP_APC__",
     "replacement": "$ZH_UP_APC__"
