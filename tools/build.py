@@ -17,7 +17,7 @@ from setup import FONT_LOOKUP_SUPPORT,FONT_KERNING_SUPPORT,SUBTITLE_SUPPORT
 from subtitle_capture_support import CAPTURE_SUPPORT
 ROOT=catalog.ROOT
 WORKSPACE=catalog.WORKSPACE
-VERSION='0.2.14'
+VERSION='0.2.15'
 FONT_FILE_BUDGET=0x2000000  # 32 MiB per GBK font resource, routed as a paired system-heap buffer.
 def dump(p,v):p.write_text(json.dumps(v,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 

@@ -182,7 +182,7 @@ for r in manifest['resources']:
             assert set(samples)==set(weights) and len(set(samples.values()))==len(set(weights.values()))
     assets.append(r['asset'])
 assert len(assets)==len(set(assets)) and r'\art\hud\protolist.gfx' not in assets
-if stats['credits_font_movies'] or manifest['version'] == '0.2.14':
+if stats['credits_font_movies'] or manifest['version'] in ('0.2.14','0.2.15'):
     assert {r['asset'] for r in manifest['resources'] if r['kind']=='credits-font'} == set(credits_font.MOVIES)
 assert stats['original_text_rows']==3127*2+957 and stats['text_assets']==190 and stats['font_sets']==6
 assert stats['audio_subtitle_rows']==manifest['audio_subtitle_rows']==14318

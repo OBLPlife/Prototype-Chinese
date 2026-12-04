@@ -27,7 +27,7 @@ internal static class ProgressProbe
         using (var locked = Array.IndexOf(args, "/lock-registration") < 0 ? null :
                File.Open(Path.Combine(game, "cementfiles.p3d"), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            if (main.Text != "虐杀原形汉化补丁v0.2.14" || form.Text != main.Text ||
+            if (main.Text != "虐杀原形汉化补丁v0.2.15" || form.Text != main.Text ||
                 main.Controls.Count != 2 || !(main.Controls["InstallButton"] is Button) ||
                 main.Controls["InstallButton"].Text != "安装" || !(main.Controls["RestoreButton"] is Button) ||
                 main.Controls["RestoreButton"].Text != "还原")

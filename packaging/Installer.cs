@@ -26,7 +26,7 @@ internal sealed class Result
 
 internal static class Installer
 {
-    internal const string Version = "0.2.14";
+    internal const string Version = "0.2.15";
     internal const string Title = "虐杀原形汉化补丁v" + Version;
     internal const string Warning = "所需资源存在变化，可能无法达到预期效果，是否继续安装？";
     static readonly string Exe = Assembly.GetExecutingAssembly().Location;

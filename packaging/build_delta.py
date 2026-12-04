@@ -23,7 +23,7 @@ from resources import rcf_read, sha, swf_tags, unpack_rz
 
 CONTENTS = 'installer-contents'
 DEPENDENCY = 'build-dependencies/python-3.13.12-embed-amd64.zip'
-SOURCE_ZIP = 'Prototype-Chinese-v0.2.14-delta-source.zip'
+SOURCE_ZIP = 'Prototype-Chinese-v0.2.15-delta-source.zip'
 LICENSES = ('NotoSansCJK-LICENSE.txt', 'NotoSans-LICENSE.txt', 'NotoSansMath-LICENSE.txt')
 PAYLOAD = ('package/manifest.json', 'package/' + delta.FONTS, 'package/' + delta.UI,
            'package/XInput1_3.dll', *('licenses/' + name for name in LICENSES))

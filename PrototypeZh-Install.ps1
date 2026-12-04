@@ -4,7 +4,7 @@ if (-not $Package) {
     $project = Get-Item -LiteralPath $PSScriptRoot
     $Package = Join-Path $PSScriptRoot 'build\package'
     if ($project.Name -eq 'PrototypeZh' -and $project.Parent.Name -eq 'source') {
-        $Package = Join-Path $project.Parent.Parent.FullName 'work\PrototypeZh\build-0.2.14\package'
+        $Package = Join-Path $project.Parent.Parent.FullName 'work\PrototypeZh\build-0.2.15\package'
     }
 }
 $options = @()
