@@ -4,7 +4,7 @@
 
 **本汉化严重不同于3DM等国人熟知的汉化，介意请勿使用**
 
-**当前版本：** v0.2.13 · [Releases 下载页面](https://github.com/OBLPlife/Prototype-Chinese/releases)
+**当前版本：** v0.2.15 · [Releases 下载页面](https://github.com/OBLPlife/Prototype-Chinese/releases)
 
 安装器从玩家本地游戏读取资源，生成并注册中文覆盖文件。
 
