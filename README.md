@@ -4,7 +4,7 @@
 
 **本汉化严重不同于3DM等国人熟知的汉化，介意请勿使用**
 
-**当前版本：** v0.2.16 · [查看最新发布](https://github.com/OBLPlife/Prototype-Chinese/releases/latest) · [直接下载汉化安装器](https://github.com/OBLPlife/Prototype-Chinese/releases/latest/download/Prototype_ZH_CN_Setup.exe)
+**当前版本：** v0.2.16 · [Releases 下载页面](https://github.com/OBLPlife/Prototype-Chinese/releases/latest)
 
 安装器从玩家本地游戏读取资源，生成并注册中文覆盖文件。
 
@@ -28,7 +28,7 @@
 **安装汉化**
 
 1. 退出游戏，建议使用游戏的英语语言资源。
-2. 点击[下载最新汉化安装器](https://github.com/OBLPlife/Prototype-Chinese/releases/latest/download/Prototype_ZH_CN_Setup.exe)，获取 `Prototype_ZH_CN_Setup.exe`。
+2. 从 [Releases](https://github.com/OBLPlife/Prototype-Chinese/releases/latest) 下载 `Prototype_ZH_CN_Setup.exe`。
 3. 将安装器放入游戏根目录，与 `cementfiles.p3d` 位于同一文件夹。
 4. 双击安装器，点击「安装」。
 5. 安装完成后正常启动游戏。
