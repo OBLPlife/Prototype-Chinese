@@ -41,6 +41,7 @@ class LocalSources:
         self.files = {}
         self.locations = {}
         self.hashes = {}
+        self.source_bytes = 0
         self.changed = False
         self.baseline = True
 
@@ -91,6 +92,8 @@ class LocalSources:
         fingerprint = hashlib.sha256()
         for row in self.progress.items(self.rows, 8, 25, '正在核对本地资源', '项'):
             data = self.read(row)
+            if data is not None:
+                self.source_bytes += len(data)
             digest = None if data is None else sha(data)
             self.hashes[row['asset']] = digest
             fingerprint.update(b'\x00' if digest is None else b'\x01' + bytes.fromhex(digest))
@@ -260,8 +263,9 @@ def text_resource(raw, row, labels, baseline):
     additions = {key: value for key, value in extra.items() if key not in counts}
     if not used and not any(key in counts for key in extra):
         raise ValueError('No matching local text IDs')
-    complete = not extra_english and all(used[key] == len(items) for key, items in source_keys.items())
-    return patch_rows(raw, rows, additions)[0], complete
+    if any(used[key] != len(items) for key, items in source_keys.items()):
+        raise ValueError('Required text IDs or placeholders differ')
+    return patch_rows(raw, rows, additions)[0], not extra_english
 
 
 def localize(data, row, number, fonts, ui, labels, baseline):
@@ -273,9 +277,9 @@ def localize(data, row, number, fonts, ui, labels, baseline):
         if not baseline:
             local = read_audio_subtitles(raw)
             matched = {r['id']: (r['text'], mapping[r['id']][1]) for r in local if r['id'] in mapping}
-            if not matched:
-                raise ValueError('No matching local dialogue IDs')
-            complete = len(matched) == len(mapping) and all(
+            if len(matched) != len(mapping):
+                raise ValueError('Missing required dialogue IDs')
+            complete = all(
                 r['id'] in mapping or not r['text'].strip() for r in local)
             mapping = matched
         new, _ = patch_audio_subtitles(raw, mapping)
@@ -292,9 +296,9 @@ def localize(data, row, number, fonts, ui, labels, baseline):
     elif kind == 'credits':
         mapping = {r['source']: r['zh'] for r in row['changes']}
         new, actual, _ = credits_translate(raw, mapping, strict=baseline)
-        if not actual:
-            raise ValueError('No matching credit headings')
-        complete = Counter(x['source'] for x in row['changes']) <= Counter(x['source'] for x in actual)
+        if not actual or not (Counter(x['source'] for x in row['changes']) <=
+                              Counter(x['source'] for x in actual)):
+            raise ValueError('Missing required credit headings')
     else:
         raise ValueError('Unknown localization resource type')
     return repack_rz(data, new), complete
@@ -307,10 +311,20 @@ def generate(path, inputs, source, manifest, progress):
     labels = {**manifest['modern_labels'], **manifest['native_display_labels']}
     rows = manifest['resources']
     omitted, partial = [], []
-    def assets():
-        for number, row in enumerate(progress.items(rows, 25, 82, '正在生成汉化资源', '项')):
-            name = row['asset']
+
+    def local_rows():
+        # The compressed story scenes are much larger than individual voice clips.
+        # Count their input bytes only after write_rcf has consumed the result.
+        advance = progress.phase(25, 82, '正在生成汉化资源', inputs.source_bytes, 'bytes', steps=512)
+        for number, row in enumerate(rows):
             data = inputs.read(row)
+            yield number, row, data
+            if data is not None:
+                advance(len(data))
+
+    def assets():
+        for number, row, data in local_rows():
+            name = row['asset']
             digest = None if data is None else sha(data)
             if digest != inputs.hashes[name]:
                 raise OSError('安装期间游戏资源被其他程序更改，请重试。')
@@ -336,6 +350,8 @@ def generate(path, inputs, source, manifest, progress):
         write_rcf(out, (r['asset'] for r in rows), assets())
     if len(omitted) == len(rows):
         raise ValueError('游戏目录中没有可生成汉化的资源。')
+    if omitted:
+        raise ValueError(f'有 {len(omitted)} 项必要资源缺失或无法匹配，未写入汉化。请检查 {omitted[0]} 等资源。')
     inputs.check_files()
     advance = progress.phase(82, 90, '正在校验生成的资源包', path.stat().st_size, 'bytes')
     with path.open('rb') as stream:

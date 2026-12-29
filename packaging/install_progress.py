@@ -5,23 +5,26 @@ import hashlib
 class InstallProgress:
     def __init__(self, notify=None):
         self.notify = notify
+        self.percent = 0
 
     def status(self, percent, message):
+        self.percent = percent
         if self.notify is not None:
             self.notify(percent, message)
 
-    def phase(self, start, end, label, total, unit):
-        """Return an increment callback. Only percentage changes cross the UI pipe."""
+    def phase(self, start, end, label, total, unit, steps=100):
+        """Report completed units even when a phase occupies little of the overall bar."""
         completed = 0
-        last_percent = None
+        last_step = None
 
         def advance(amount):
-            nonlocal completed, last_percent
+            nonlocal completed, last_step
             completed += amount
             percent = start + (end-start) * min(completed, total) // total if total else start
-            if percent == last_percent:
+            step = (percent, steps * completed // total if total else 0)
+            if step == last_step:
                 return
-            last_percent = percent
+            last_step = step
             message = label
             if total and unit == 'bytes':
                 if total >= 1 << 20:

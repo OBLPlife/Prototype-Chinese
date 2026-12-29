@@ -6,6 +6,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -19,14 +20,17 @@ using System.Windows.Forms;
 
 internal sealed class Result
 {
+    internal const int Partial = 3;
+    internal const int Unchanged = 4;
     internal readonly int Code;
     internal readonly string Message;
     internal Result(int code, string message) { Code = code; Message = message; }
+    internal int ExitCode { get { return Code == Unchanged ? 0 : Code; } }
 }
 
 internal static class Installer
 {
-    internal const string Version = "0.2.15";
+    internal const string Version = "0.2.16";
     internal const string Title = "虐杀原形汉化补丁v" + Version;
     internal const string Warning = "所需资源存在变化，可能无法达到预期效果，是否继续安装？";
     static readonly string Exe = Assembly.GetExecutingAssembly().Location;
@@ -55,8 +59,11 @@ internal static class Installer
         using (Stream data = Assembly.GetExecutingAssembly().GetManifestResourceStream("bootstrap.zip"))
         using (var zip = new ZipArchive(data, ZipArchiveMode.Read))
         {
-            int completed = 0, previous = 0;
-            status(0, "正在准备安装组件");
+            long total = 0, completed = 0;
+            foreach (ZipArchiveEntry entry in zip.Entries) total += entry.Length;
+            int previous = 0;
+            status(0, "正在解压安装组件");
+            var buffer = new byte[128 * 1024];
             foreach (ZipArchiveEntry entry in zip.Entries)
             {
                 if (entry.FullName != Path.GetFileName(entry.FullName))
@@ -64,12 +71,18 @@ internal static class Installer
                 using (Stream src = entry.Open())
                 using (Stream dst = new FileStream(Path.Combine(destination, entry.Name),
                                                    FileMode.CreateNew, FileAccess.Write))
-                    src.CopyTo(dst);
-                int percent = 2 * ++completed / zip.Entries.Count;
-                if (percent != previous)
                 {
-                    status(percent, "正在准备安装组件");
-                    previous = percent;
+                    int count;
+                    while ((count = src.Read(buffer, 0, buffer.Length)) != 0)
+                    {
+                        dst.Write(buffer, 0, count);
+                        completed += count;
+                        int step = (int)(20 * completed / total);
+                        if (step == previous) continue;
+                        previous = step;
+                        status(step / 10, String.Format("正在解压安装组件  {0:F1} / {1:F1} MiB",
+                                                       completed / 1048576.0, total / 1048576.0));
+                    }
                 }
             }
         }
@@ -79,10 +92,6 @@ internal static class Installer
 
     static Result Execute(bool restore, Func<bool> confirm, Action<int, string> status)
     {
-        if (!File.Exists(Path.Combine(Game, "cementfiles.p3d")) &&
-            !(File.Exists(Path.Combine(Game, "art.rcf")) && File.Exists(Path.Combine(Game, "scripts.rcf"))) &&
-            !File.Exists(Path.Combine(Game, "PrototypeZh", "setup.pending")))
-            return new Result(1, "请把安装器放进《虐杀原形》的游戏目录，与 cementfiles.p3d 放在一起。");
         if (GameRunning()) return new Result(1, "请先退出正在运行的《虐杀原形》。");
         string temp = Path.Combine(Path.GetTempPath(), "PrototypeZh-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temp);
@@ -144,6 +153,12 @@ internal static class Installer
 
     internal static Result Run(bool restore, Func<bool> confirm, Action<int, string> status)
     {
+        // Refuse misplaced copies before creating logs or extracting components.
+        bool archives = File.Exists(Path.Combine(Game, "art.rcf")) && File.Exists(Path.Combine(Game, "scripts.rcf"));
+        bool registration = File.Exists(Path.Combine(Game, "cementfiles.p3d")) ||
+                            File.Exists(Path.Combine(Game, "PrototypeZh", "setup.pending"));
+        if (!archives && !(registration && File.Exists(Path.Combine(Game, "prototypef.exe"))))
+            return new Result(1, "请把安装器放进《虐杀原形》的游戏根目录，与 prototypef.exe 和 cementfiles.p3d 放在一起。");
         Result result;
         bool warned = false;
         try
@@ -191,16 +206,20 @@ internal static class Installer
                 default: return 1;
             }
         }
-        if (quiet) return Run(restore, delegate { return accept; }, delegate { }).Code;
+        if (quiet) return Run(restore, delegate { return accept; }, delegate { }).ExitCode;
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        using (var form = new PatchWindow()) Application.Run(form);
-        return 0;
+        using (var form = new PatchWindow())
+        {
+            Application.Run(form);
+            return form.LastExitCode;
+        }
     }
 }
 
 internal sealed class PatchWindow : Form
 {
+    internal int LastExitCode { get; private set; }
     readonly Button install = new Button(), restore = new Button();
 
     internal PatchWindow()
@@ -239,16 +258,22 @@ internal sealed class PatchWindow : Form
             UseWaitCursor = false;
             install.Enabled = restore.Enabled = true;
         }
+        LastExitCode = result == null ? 1 : result.ExitCode;
         if (result != null)
             MessageBox.Show(this, result.Message, Text, MessageBoxButtons.OK,
-                            result.Code == 0 || result.Code == 2 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+                            result.Code == Result.Partial ? MessageBoxIcon.Warning :
+                            result.ExitCode == 0 || result.Code == 2 ? MessageBoxIcon.Information : MessageBoxIcon.Error);
     }
 }
 
 internal sealed class ProgressWindow : Form
 {
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    static extern int SetWindowTheme(IntPtr window, string app, string subId);
+
     readonly ProgressBar progress = new ProgressBar();
     readonly Label percentage = new Label();
+    readonly Label stage = new Label();
     readonly BackgroundWorker worker = new BackgroundWorker();
     internal Result Outcome { get; private set; }
 
@@ -264,13 +289,23 @@ internal sealed class ProgressWindow : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterParent;
         progress.Name = "OperationProgress"; progress.AccessibleName = "操作进度";
-        progress.SetBounds(14, 29, 290, 26);
+        stage.Name = "ProgressStage"; stage.SetBounds(14, 8, 352, 26);
+        stage.TextAlign = ContentAlignment.MiddleLeft;
+        stage.UseMnemonic = false;
+        stage.Text = restoring ? "正在准备还原" : "正在准备安装";
+        progress.SetBounds(14, 40, 290, 26);
         progress.Style = ProgressBarStyle.Continuous;
         progress.TabStop = false;
-        percentage.Name = "ProgressPercent"; percentage.SetBounds(312, 29, 54, 26);
+        progress.ForeColor = Color.FromArgb(6, 176, 37);
+        progress.HandleCreated += delegate
+        {
+            // Only this native control needs an explicit fill color and immediate positioning.
+            SetWindowTheme(progress.Handle, "", "");
+        };
+        percentage.Name = "ProgressPercent"; percentage.SetBounds(312, 40, 54, 26);
         percentage.TextAlign = ContentAlignment.MiddleRight;
         percentage.UseMnemonic = false;
-        Controls.AddRange(new Control[] { progress, percentage });
+        Controls.AddRange(new Control[] { stage, progress, percentage });
         SetPercent(0);
 
         worker.WorkerReportsProgress = true;
@@ -278,10 +313,11 @@ internal sealed class ProgressWindow : Form
         {
             e.Result = Installer.Run(restoring,
                 delegate { return (bool)Invoke(new Func<bool>(Ask)); },
-                delegate(int value, string message) { if (value < 100) worker.ReportProgress(value); });
+                delegate(int value, string message) { if (value < 100) worker.ReportProgress(value, message); });
         };
         worker.ProgressChanged += delegate(object sender, ProgressChangedEventArgs e)
         {
+            stage.Text = (string)e.UserState;
             SetPercent(e.ProgressPercentage);
         };
         worker.RunWorkerCompleted += delegate(object sender, RunWorkerCompletedEventArgs e)
@@ -289,6 +325,7 @@ internal sealed class ProgressWindow : Form
             Outcome = e.Error == null ? (Result)e.Result : new Result(1, e.Error.Message);
             if (Outcome.Code == 0)
             {
+                stage.Text = "操作完成";
                 SetPercent(100);
                 Refresh();
             }

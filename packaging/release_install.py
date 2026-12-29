@@ -25,6 +25,8 @@ FILES = (ARCHIVE, RUNTIME, STATE, CEMENT)
 BACKUP_FILE = {ARCHIVE: ARCHIVE, RUNTIME: RUNTIME, STATE: 'state.json', CEMENT: CEMENT}
 WARNING = '所需资源存在变化，可能无法达到预期效果，是否继续安装？'
 PREVIOUS = 'release_setup_backup'
+PARTIAL = 3
+UNCHANGED = 4  # IPC only. Do not animate a successful check as a new installation.
 STAMP = re.compile(r'BeforeSetup-\d{8}T\d{12}Z')
 
 
@@ -120,7 +122,7 @@ def keep_snapshot(game, stage, before, advance=None):
     return target
 
 
-def undo_pending(game):
+def undo_pending(game, progress=None):
     marker = game / 'PrototypeZh/setup.pending'
     if not marker.is_file():
         return
@@ -128,28 +130,66 @@ def undo_pending(game):
     if not re.fullmatch(r'\.PrototypeZh-setup-[a-z0-9_]+', directory):
         raise ValueError('安装恢复记录无法读取，请保留现场和备份。')
     stage = game / directory
+    if not stage.is_dir() or stage.resolve() != stage:
+        raise ValueError('恢复目录无效，请保留恢复记录及备份。')
     operations = json.loads((stage / 'plan.json').read_bytes())
-    for index, op in reversed(list(enumerate(operations))):
-        name, before, after = op
-        if name not in FILES:
-            raise ValueError('安装恢复记录包含未知文件。')
-        if not (stage / ('attempt-' + str(index))).is_file():
-            continue
+    if not isinstance(operations, list) or not 0 < len(operations) <= len(FILES):
+        raise ValueError('恢复清单无效，请保留恢复记录及备份。')
+    outer = as_progress(progress)
+    def notify(value, text):
+        try:
+            outer.status(value, text)
+        except Exception:
+            # A broken progress channel must not interrupt file recovery.
+            pass
+    progress = InstallProgress(notify)
+    progress.percent = outer.percent
+    # The requested operation has stopped. Keep its percentage and show the
+    # reverse transaction's own file and byte counters, including on restart.
+    attempted, seen = [], set()
+    for index, (name, before, after) in enumerate(operations):
+        if (name not in FILES or name in seen or before == after or
+                any(v is not None and (not isinstance(v, str) or not re.fullmatch('[0-9a-f]{64}', v))
+                    for v in (before, after))):
+            raise ValueError('安装恢复记录无效，已保留恢复副本。')
+        seen.add(name)
+        if (stage / ('attempt-' + str(index))).is_file():
+            if index != len(attempted):
+                raise ValueError('安装恢复步骤不连续，已保留恢复副本。')
+            attempted.append((index, name, before, after))
+        elif (stage / ('old-' + str(index))).exists() or file_hash(game / name) != before:
+            raise ValueError('缺少恢复步骤记录，已保留现场。' + name)
+    for position, (index, name, before, after) in enumerate(reversed(attempted)):
         original, target = stage / ('old-' + str(index)), game / name
-        if original.is_file():
-            current = file_hash(target)
-            if current is not None and current != after:
-                raise ValueError('安装中断后文件又被更改，已保留恢复副本。' + name)
-            original.replace(target)
-        elif before is None and target.exists():
-            if file_hash(target) != after:
-                raise ValueError('安装中断后出现了其他文件，已保留恢复副本。' + name)
-            target.unlink()
+        label = f'正在回滚文件（{position}/{len(attempted)}）'
+        def checked(path):
+            return file_hash(path, progress.phase(progress.percent, progress.percent,
+                                                   label, byte_total([path]), 'bytes'))
+        try:
+            current = checked(target)
+            # attempt-N is written before the rename. The original may already
+            # be in place after a failed rename or an earlier recovery attempt.
+            if current != before:
+                if current is not None and current != after:
+                    raise ValueError('目标已被其他程序更改')
+                if before is None:
+                    target.unlink()
+                else:
+                    if checked(original) != before:
+                        raise ValueError('原件缺失或校验失败')
+                    original.replace(target)
+                if checked(target) != before:
+                    raise ValueError('恢复后校验失败')
+        except (OSError, ValueError) as err:
+            raise ValueError(f'回滚未完成，未恢复 {name}（{err}）。已保留恢复副本 {directory} '
+                             '和 PrototypeZh/setup.pending，请核对原件后重试。') from err
+        progress.status(progress.percent, f'正在回滚文件（{position+1}/{len(attempted)}）')
+    progress.status(progress.percent, '正在清理回滚记录')
     marker.unlink()
     shutil.rmtree(stage)
 
 
-def commit(game, stage, changes, before, progress=None, label='正在替换文件并注册汉化'):
+def commit(game, stage, changes, before, progress=None, label='正在替换文件并注册汉化', start=96):
     # Sources are fully staged on the game volume. Record the original files by
     # rename; even an interrupted process can roll back on the next invocation.
     operations = [(name, before[name], after) for name, (_, after) in changes.items()
@@ -157,6 +197,9 @@ def commit(game, stage, changes, before, progress=None, label='正在替换文�
     if not operations:
         return
     progress = as_progress(progress)
+    sizes = [byte_total([game / name]) for name, _, _ in operations]
+    total = sum(sizes)
+    checked = 0
     (stage / 'plan.json').write_bytes(json_bytes(operations))
     marker = game / 'PrototypeZh/setup.pending'
     with marker.open('x', encoding='ascii') as stream:
@@ -164,19 +207,38 @@ def commit(game, stage, changes, before, progress=None, label='正在替换文�
         stream.flush()
         os.fsync(stream.fileno())
     try:
-        for index, (name, old, new) in enumerate(progress.items(operations, 96, 99, label, '个文件')):
+        for index, (name, old, new) in enumerate(operations):
             target = game / name
-            if file_hash(target) != old:
+            # On restore, rechecking the installed archive can be the largest
+            # remaining task, even when the original installation had no backup.
+            if start < 96 and total:
+                low = start + (96 - start) * checked // total
+                checked += sizes[index]
+                high = start + (96 - start) * checked // total
+            else:
+                low = high = 96 + 3 * index // len(operations)
+            phase = f'{label}（{index + 1}/{len(operations)}）'
+            advance = progress.phase(low, high, phase, sizes[index], 'bytes')
+            if file_hash(target, advance) != old:
                 raise ValueError('安装过程中目标文件又被更改，请关闭其他正在写入游戏目录的程序后重试。' + name)
             (stage / ('attempt-' + str(index))).touch(exist_ok=False)
             if old is not None:
                 target.rename(stage / ('old-' + str(index)))
             if new is not None:
                 changes[name][0].rename(target)
+        # Keep rollback data until the files on disk match the intended result.
+        verify = progress.phase(98, 99, '正在回读并校验文件',
+                                byte_total(game / name for name in changes), 'bytes')
+        for name, (_, expected) in changes.items():
+            if file_hash(game / name, verify) != expected:
+                raise ValueError('写入后校验失败。' + name)
+        progress.status(99, label)
         marker.unlink()
-    except BaseException:
-        undo_pending(game)
-        raise
+    except BaseException as error:
+        undo_pending(game, progress)
+        if not isinstance(error, Exception):
+            raise
+        raise ValueError(f'{label}失败，已回滚并核对原件。{error}') from error
 
 
 @contextmanager
@@ -201,7 +263,7 @@ def small_file(stage, name, data):
 def install(game, package, confirm, progress):
     progress = as_progress(progress)
     progress.status(2, '正在读取安装记录')
-    undo_pending(game)
+    undo_pending(game, progress)
     original = read_registration(game)
     registration = parse_registration(original)
     if registration is None:
@@ -249,7 +311,8 @@ def install(game, package, confirm, progress):
                             and state.get('reference_archive_sha256') == archive_hash)
         if (not external and same_archive and before[RUNTIME] == runtime_hash
                 and state.get('version') == manifest['version'] and registered == original):
-            return '当前版本已安装。' + delta_result(state.get('delta_result')), 0
+            return install_result(state.get('delta_result'), len(manifest['resources']),
+                                  inputs is not None, repeated=True)
 
         with staging(game) as stage:
             changes = {}
@@ -288,14 +351,21 @@ def install(game, package, confirm, progress):
             if read_registration(game) != original:
                 raise ValueError('安装期间资源注册表被其他程序更改，请重试。')
             commit(game, stage, changes, before, progress)
-    return '简体中文补丁已安装。' + delta_result(report), 0
+    return install_result(report, len(manifest['resources']), inputs is not None)
 
 
-def delta_result(report):
-    if not report:
-        return ''
-    affected = len(report['omitted']) + len(report['partial'])
-    return '有 %d 项本地资源未能完整汉化。' % affected if affected else ''
+def install_result(report, required, delta, repeated=False):
+    if delta:
+        if not isinstance(report, dict) or not all(isinstance(report.get(k), list) for k in ('omitted', 'partial')):
+            return '安装记录缺少汉化匹配明细，无法确认完整性。请保留备份并检查安装记录。', PARTIAL
+        affected = len(report['omitted']) + len(report['partial'])
+        if affected or report.get('generated') != required:
+            prefix = '当前汉化不完整，本次未改动。' if repeated else '仅写入了匹配的内容。'
+            detail = f'有 {affected} 项本地资源未能完整汉化。' if affected else '资源数量不符。'
+            return prefix + detail + '请检查 PrototypeZh/state.json。', PARTIAL
+    if repeated:
+        return '当前版本已安装，核对无误，本次未改动。', UNCHANGED
+    return '简体中文补丁已安装。', 0
 
 
 def restore(game, progress):
@@ -303,13 +373,13 @@ def restore(game, progress):
     progress.status(2, '正在读取还原记录')
     if not game.is_dir():
         raise ValueError('找不到游戏目录。')
-    undo_pending(game)
+    undo_pending(game, progress)
     original = read_registration(game)
     state = read_state(game)
     if not state:
         if (game / STATE).exists():
             raise ValueError('当前汉化安装记录无法读取，请保留备份。')
-        return '当前没有可还原的汉化安装。', 0
+        return '当前没有可还原的汉化安装。', UNCHANGED
     baseline = backup_path(game, state)
     if PREVIOUS in state and baseline is None:
         raise ValueError('缺少本次安装的还原备份，请恢复 PrototypeZh 备份目录后重试。')
@@ -320,7 +390,7 @@ def restore(game, progress):
         # A restored legacy installation keeps its own original state.json.
         for path in (game / 'PrototypeZh').glob('BeforeSetup-*/restored-state.txt'):
             if path.read_text('ascii') == before[STATE]:
-                return '本次安装已还原。', 0
+                return '本次安装已还原，无需重复操作。', UNCHANGED
     prior = {name: None for name in FILES}
     previous = None
     previous_groups = None
@@ -342,15 +412,17 @@ def restore(game, progress):
             if registered == template:
                 registered = previous
     else:
-        registered = original
-        retained = True
+        raise ValueError('无法核对当前资源注册，未还原汉化。请保留安装记录和备份。')
     with staging(game) as stage:
         changes = {CEMENT: small_file(stage, 'new-cement.p3d', registered) if registered is not None else (None, None)}
         support = state.get('runtime_support') or {}
         owned_files = [(ARCHIVE, state['archive_sha256']), (RUNTIME, support.get('sha256')), (STATE, before[STATE])]
         size = byte_total(baseline / BACKUP_FILE[name] for name, owned in owned_files
                           if prior[name] is not None and prior[name] != before[name] and before[name] in (None, owned))
-        advance = progress.phase(52, 96, '正在读取并校验备份', size, 'bytes')
+        recheck = byte_total(game / name for name, owned in owned_files
+                             if before[name] == owned and prior[name] != before[name])
+        copy_end = 52 + 44 * size // (size + recheck) if size + recheck else 96
+        advance = progress.phase(52, copy_end, '正在读取并校验备份', size, 'bytes')
         for name, owned in owned_files:
             if before[name] is not None and before[name] != owned:
                 retained = True
@@ -363,7 +435,7 @@ def restore(game, progress):
             changes[name] = (target, prior[name])
         if baseline and prior[STATE] is not None:
             (baseline / 'restored-state.txt').write_text(prior[STATE], encoding='ascii')
-        commit(game, stage, changes, before, progress, '正在还原文件和资源注册')
+        commit(game, stage, changes, before, progress, '正在还原文件和资源注册', copy_end)
     return ('已还原汉化。安装后被其他补丁替换的文件已保留。' if retained else '已还原汉化。'), 0
 
 
@@ -400,7 +472,7 @@ def main(argv=None):
     if code == 0 and not args.ipc:
         progress.status(100, '操作完成')
     emit('result', message.replace('\r', ' ').replace('\n', ' '))
-    return code
+    return 0 if code == UNCHANGED and not args.ipc else code
 
 
 if __name__ == '__main__':

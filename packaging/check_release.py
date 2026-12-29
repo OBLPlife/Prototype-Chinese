@@ -53,7 +53,10 @@ def verify(exe, source, workspace, report):
             expected_lines = 2 if warning else 1
             assert len(log) == expected_lines and (WARNING in log) == warning, log
             return log[-1]
-        assert '游戏目录' in run([], 1)
+        for action in ([], ['/restore']):
+            child = subprocess.run([str(packaged), '/quiet', *action], cwd=root,
+                                   creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+            assert child.returncode == 1 and set(game.iterdir()) == {packaged}
         passed('wrong directory returns an actionable error')
         archives = sorted({row['archive'] for row in manifest['resources']})
         for name in archives:

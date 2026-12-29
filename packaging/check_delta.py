@@ -89,10 +89,12 @@ def custom_overlay(game, rows):
     translated = unpack_rz(rcf_read(game / setup.OWN, row['asset']))
     zh = holders(translated)[0]
     expected[row['asset']] = stored(row, patch_rows(translated, [dict(id=zh['id'], text=zh['text'], zh=zh['text'])], unknown)[0])
-    # An opaque third-party record cannot be safely translated. Other assets should still install.
+    # The opaque replacement hides a required entry. Test this separately
+    # from an additive, unknown third-party line.
     unavailable = alternate['asset']
+    additive = make_rcf(changes)
     changes[unavailable] = b'fixture: unrecognized local format'
-    return make_rcf(changes), expected, unavailable, row['asset']
+    return make_rcf(changes), additive, expected, row['asset']
 
 
 def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
@@ -129,14 +131,21 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
             if capture:
                 events = [(int(n), msg) for n, msg in (s.split('\t', 1) for s in p.stdout.splitlines())]
                 values = [n for n, _ in events]
-                assert values[0] == 0 and values == sorted(values) and values.count(100) == int(code == 0), events
-                if code == 0:
+                committed = code == 0 and trace != 'repeat'
+                assert values[0] == 0 and values == sorted(values) and values.count(100) == int(committed), events
+                if committed:
                     assert events[-1] == (100, log[-1])
                 if trace in ('install', 'locked', 'repeat', 'cancel'):
                     assert (25, f'正在核对本地资源  {len(rows):,} / {len(rows):,} 项') in events
                 generated = [(n, msg) for n, msg in events if msg.startswith('正在生成汉化资源')]
                 if trace in ('install', 'locked'):
-                    assert len(generated) > 20 and generated[-1] == (82, f'正在生成汉化资源  {len(rows):,} / {len(rows):,} 项')
+                    # A few large compressed movie records precede thousands of small voice clips.
+                    # They should advance the bar according to bytes already processed.
+                    sizes = [float(msg.split('  ')[1].split(' / ')[0].replace(',', ''))
+                             for _, msg in generated if msg.endswith(' MiB')]
+                    assert len(sizes) == len(generated) and sizes == sorted(sizes)
+                    assert len({n for (n, _), size in zip(generated, sizes) if size < story_mib}) > 4
+                    assert generated[-1][0] == 82 and abs(sizes[-1] - source_mib) <= 0.051
                     assert any(n == 90 and msg.startswith('正在校验生成的资源包') and 'MiB' in msg for n, msg in events)
                     assert any(n == 96 and msg.startswith('正在备份原有文件') for n, msg in events)
                     assert any(n >= 97 and msg.startswith('正在替换文件并注册汉化') for n, msg in events)
@@ -145,12 +154,16 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
                 if trace == 'restore':
                     assert any(n == 99 and msg.startswith('正在还原文件和资源注册') for n, msg in events)
                 if trace == 'locked':
-                    assert values[-1] == 98
+                    assert any('回滚' in msg for _, msg in events)
+                    assert values[-1] < 100
                 if trace == 'cancel':
                     assert values[-1] == 25
                 success('WinForms progress: ' + trace)
             return log[-1]
-        assert '游戏目录' in run(code=1)
+        for action in ([], ['/restore']):
+            child = subprocess.run([str(packaged), '/quiet', *action], cwd=root,
+                                   creationflags=subprocess.CREATE_NO_WINDOW, timeout=30)
+            assert child.returncode == 1 and set(game.iterdir()) == {packaged}
         success('wrong directory rejected with placement instructions')
         archives = sorted({r['archive'] for r in rows})
         for name in archives:
@@ -176,6 +189,12 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
             assert not any(p.exists() for p in (rcf, dll, state)) and cement.read_bytes() == cement_bytes
         print('Copied the nine original archives; starting the published installer.', flush=True)
         if check_progress:
+            lengths = {(name, entry['key']): entry['size'] for name in archives
+                       for entry in rcf_index(game / name)}
+            def resource_mib(row):
+                return lengths[row['archive'], name_hash(row['asset'])] / (1 << 20)
+            story_mib = sum(resource_mib(row) for row in rows if row['kind'] == 'text')
+            source_mib = sum(map(resource_mib, rows))
             run('/lock-registration', code=1, trace='locked')
             absent(english)
             assert not (game / 'PrototypeZh/setup.pending').exists()
@@ -195,7 +214,7 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
         stamp, record = rcf.stat().st_mtime_ns, state.read_bytes()
         assert '已安装' in run(trace='repeat') and state.read_bytes() == record and rcf.stat().st_mtime_ns == stamp
         success('repeat install leaves the verified overlay and receipt untouched')
-        hd_custom, expected, unavailable, partial = custom_overlay(game, rows)
+        hd_opaque, hd_custom, expected, partial = custom_overlay(game, rows)
         hd = game / 'TexturePack.rcf'
         hd.write_bytes(make_rcf({'unrelated/texture.dds': b'HD only'}))
         cement.write_bytes(add_archive(cement.read_bytes(), hd.name))
@@ -221,12 +240,17 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
         success('Modern/HD first and repacked stock archive accepted without warning; same complete result'
                 + (' from the independently recompiled EXE' if rebuilt is not None else ''))
         # A later HD release changes shared assets and re-registers itself above the localization.
-        hd.write_bytes(hd_custom)
+        hd.write_bytes(hd_opaque)
         cement.write_bytes(add_archive(cement.read_bytes(), hd.name))
         external_cement, previous = cement.read_bytes(), state.read_bytes()
         assert '取消' in run(code=2, warn=True, trace='cancel')
         assert cement.read_bytes() == external_cement and state.read_bytes() == previous
-        assert '2 项' in run('/accept-risk', warn=True)
+        assert '必要资源' in run('/accept-risk', code=1, warn=True)
+        assert cement.read_bytes() == external_cement and state.read_bytes() == previous
+        assert digest(rcf) == manifest['archive_sha256'] and hd.read_bytes() == hd_opaque
+        success('unreadable required override aborts before replacing the existing installation')
+        hd.write_bytes(hd_custom)
+        assert '1 项' in run('/accept-risk', code=3, warn=True)
         assert_first()
         for name, data in expected.items():
             assert rcf_read(rcf, name) == data, name
@@ -240,19 +264,19 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
         absent(registered_hd)
         assert hd.read_bytes() == hd_custom
         success('changed targeted resources give exactly the requested warning; decline makes no game changes')
-        assert '2 项' in run('/accept-risk', warn=True)
+        assert '1 项' in run('/accept-risk', code=3, warn=True)
         assert_first()
         rec = receipt()
-        assert rec['delta_result'] == dict(generated=len(rows)-1, omitted=[unavailable], partial=[partial])
+        assert rec['delta_result'] == dict(generated=len(rows), omitted=[], partial=[partial])
         assert digest(rcf) == rec['archive_sha256'] != manifest['archive_sha256']
         assert rec['reference_archive_sha256'] == manifest['archive_sha256']
         keys = {e['key'] for e in rcf_index(rcf)}
-        assert len(keys) == len(rows)-1 and name_hash(unavailable) not in keys
+        assert keys == {name_hash(r['asset']) for r in rows}
         for name, data in expected.items():
             assert rcf_read(rcf, name) == data, name
-        success('consent merges changed audio, UI, font, credits and text; opaque record and extra unrecognized English line retained and reported')
+        success('consent merges supported overrides; extra unknown English line retained with partial status')
         stamp, record = rcf.stat().st_mtime_ns, state.read_bytes()
-        assert '2 项' in run('/accept-risk', warn=True)
+        assert '1 项' in run('/accept-risk', code=3, warn=True)
         assert state.read_bytes() == record and rcf.stat().st_mtime_ns == stamp
         success('custom installation fingerprint prevents unnecessary regeneration')
         assert '已还原' in run('/restore')
@@ -269,7 +293,7 @@ def verify(exe, source, workspace, report, rebuilt=None, check_progress=False):
         cement.write_bytes(old_cement)
         assert '取消' in run(code=2, warn=True)
         assert rcf.read_bytes() == foreign_rcf and dll.read_bytes() == foreign_dll
-        assert '2 项' in run('/accept-risk', warn=True)
+        assert '1 项' in run('/accept-risk', code=3, warn=True)
         assert '已还原' in run('/restore')
         assert rcf.read_bytes() == foreign_rcf and dll.read_bytes() == foreign_dll
         assert cement.read_bytes() == old_cement and not state.exists() and hd.read_bytes() == hd_custom
